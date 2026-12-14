@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sorghum IMU plant viewer</title>
+<meta name="claude:search" content="A 3D viewer that rebuilds a potted sorghum plant from IMU orientation frames: pot, origin mark, main stem, tillers and leaves drawn from each frame's quaternion. Pick a dataset or load a CSV, rotate the plant, and read leaf inner angles and stem inclinations in the table beside it. Like a procedural plant model or phenotyping reconstruction viewer.">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@600&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0a0d18);--ink:light-dark(#0b0b0b,#eef0f6);--mut:light-dark(#555,#9aa0b4);--zone:light-dark(#eef2ff,#141a2e);--acc:#1240e0;--line:light-dark(#d5dbef,#262d47)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:"Space Grotesk",Inter,sans-serif;font-weight:600;line-height:1.05}
+button,select,input{font:inherit;font-size:16px;min-height:44px;border-radius:6px}
+select{border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 10px}
+label{font-size:13px;color:var(--mut)}
+pre,.scroll{overflow-x:auto}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{background:var(--acc);color:#fff;padding:14px 16px}
+header h1{margin:0;font-size:clamp(24px,4vw,36px)}
+header p{margin:6px 0 0;opacity:.9;font-size:15px}
+</style>
+<header>
+  <h1 id="title">Sorghum IMU plant viewer</h1>
+  <p id="subtitle">Each stem and leaf is drawn from its captured orientation frame.</p>
+</header>
+
+<style>
+.ctl{max-width:1240px;margin:0 auto;padding:12px 16px;display:flex;flex-wrap:wrap;gap:12px;align-items:end}
+.ctl div{display:flex;flex-direction:column;gap:4px}
+.ctl .chk{flex-direction:row;align-items:center;gap:8px;min-height:44px}
+.ctl .chk input{width:20px;height:20px;min-height:0}
+#file{font-size:14px}
+</style>
+<section class="ctl" aria-label="Controls">
+  <div><label for="ds">Dataset</label><select id="ds"></select></div>
+  <div><label for="potSel">Pot</label><select id="potSel"></select></div>
+  <div><label for="axis">Sensor axis along ruler</label><select id="axis"><option value="-x">−X (matches your tests)</option><option value="+x">+X</option><option value="+y">+Y</option><option value="-y">−Y</option></select></div>
+  <div class="chk"><input type="checkbox" id="drift" checked><label for="drift">Correct heading drift</label></div>
+  <div class="chk"><input type="checkbox" id="droop" checked><label for="droop">Draw leaves arching</label></div>
+  <div><label for="file">Load an exported CSV</label><input type="file" id="file" accept=".csv,text/csv"></div>
+</section>
+
+<style>
+.main{max-width:1240px;margin:0 auto;padding:0 16px 16px;display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:16px}
+@media(max-width:860px){.main{grid-template-columns:minmax(0,1fr)}}
+#view{position:relative;background:linear-gradient(light-dark(#dfe7ff,#10162b),light-dark(#f7f9ff,#0a0d18));border-radius:10px;height:min(72vh,640px);overflow:hidden}
+#view canvas{display:block;width:100%;height:100%;touch-action:none}
+#hint{position:absolute;left:12px;bottom:10px;font-size:13px;color:var(--mut)}
+#side{background:var(--zone);border-radius:10px;padding:14px;max-height:min(72vh,640px);overflow:auto}
+#side h2{margin:0 0 8px;font-size:18px}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:12px}
+.stats div{background:var(--bg);border-radius:8px;padding:8px}
+.stats b{display:block;font-family:"Space Grotesk",Inter,sans-serif;font-size:26px;line-height:1.1}
+.stats span{font-size:12px;color:var(--mut)}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:6px 5px;border-bottom:1px solid var(--line)}
+th{color:var(--mut);font-weight:600;position:sticky;top:-14px;background:var(--zone)}
+td.n{font-variant-numeric:tabular-nums;text-align:right}th.n{text-align:right}
+tr{cursor:pointer}tr.sel td{background:#ffb00033}tr.mv td:first-child::after{content:" •";color:#d4002b}
+#warn{font-size:13px;color:#d4002b;margin:0 0 8px}
+</style>
+<section class="main">
+  <div id="view"><span id="hint">Drag to rotate, pinch or scroll to zoom. Tap a row to highlight it.</span></div>
+  <aside id="side" aria-label="Frames">
+    <h2>Frames</h2>
+    <div class="stats" id="stats"></div>
+    <p id="warn"></p>
+    <table><thead><tr><th>Frame</th><th class="n">Inner to stem °</th><th class="n">From vertical °</th><th class="n">Heading °</th></tr></thead><tbody id="tb"></tbody></table>
+  </aside>
+</section>
+
+<style>
+.notes{max-width:1240px;margin:0 auto;padding:0 16px 32px;font-size:15px;color:var(--mut)}
+.notes p{max-width:70ch;margin:6px 0}
+</style>
+<section class="notes">
+  <p><b style="color:var(--ink)">What is measured and what is assumed.</b> Directions come from each frame's quaternion, with the ruler along the chosen sensor axis, and leaf blade orientation from the sensor's flat face. Where a pot has no lengths or insertion heights, stems are drawn 60 cm long, leaves 35 cm, inserted 6 cm apart. The arch is cosmetic: only the leaf's departure direction is measured.</p>
+  <p>Heading is relative to the pot's origin capture. With drift correction on, the difference between the start and end origin captures is spread linearly over the frames by time. "•" marks a capture flagged as moving.</p>
+  <p>The Fake pot F1 dataset is synthetic, made to show a full plant: 1 main stem with 16 leaves and 2 tillers with 9 and 7 leaves, plus lengths and insertion heights.</p>
+</section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+{
+const DATA={
+  'Fake pot F1 (synthetic, full plant)':`session_date,time,pot,genotype,frame_type,stem_id,leaf_rank,note,incl_from_horizontal_deg,inner_angle_to_stem_deg,heading_vs_origin_deg,roll_deg,pitch_deg,yaw_deg,q0,q1,q2,q3,quat_source,ruler_x,ruler_y,ruler_z,ax_g,ay_g,az_g,angle_sd_deg,gyro_mean_dps,n_samples,flag,leaf_length_cm,insertion_height_cm
+2026-12-14,2026-12-14 15:30:09.826,F1,Fake genotype A,origin_start,,,SYNTHETIC,0.0,,,0.0,0.0,-131.0,0.41469,-0.0,-0.0,-0.90996,synthetic,0.65606,0.75471,0.0,-0.002,0.0008,0.9982,0.069,0.66,20,,,
+2026-12-14,2026-12-14 15:30:24.277,F1,Fake genotype A,main_stem,MS,,SYNTHETIC,87.0,,119.94,-0.0,87.0,109.058,0.42093,-0.5606,0.39944,0.59075,synthetic,0.01709,-0.04947,0.99863,-0.9972,-0.0019,0.0519,0.051,0.33,20,,,
+2026-12-14,2026-12-14 15:30:36.467,F1,Fake genotype A,tiller,T1,,SYNTHETIC,66.0,,59.88,0.0,66.0,169.117,0.07953,-0.54218,0.05165,0.83489,synthetic,0.39942,-0.0768,0.91355,-0.917,0.0009,0.4072,0.062,0.11,20,,,
+2026-12-14,2026-12-14 15:30:50.777,F1,Fake genotype A,tiller,T2,,SYNTHETIC,57.0,,-150.18,-0.0,57.0,19.175,0.86654,-0.07947,0.47049,0.14637,synthetic,-0.51442,-0.17889,0.83867,-0.8397,0.0005,0.5447,0.128,0.35,20,,,
+2026-12-14,2026-12-14 15:31:00.368,F1,Fake genotype A,leaf,MS,1,SYNTHETIC,17.71,72.92,18.22,0.0,17.71,-149.223,0.2622,0.14841,0.04085,-0.95266,synthetic,0.81845,0.48745,0.3042,-0.3038,0.0004,0.9553,0.105,0.47,20,,25.8,0.8
+2026-12-14,2026-12-14 15:31:10.092,F1,Fake genotype A,leaf,MS,2,SYNTHETIC,16.9,71.88,-174.54,-0.0,16.9,43.541,0.91859,-0.0545,0.13646,0.36687,synthetic,-0.69357,-0.65913,0.2907,-0.2931,-0.0013,0.955,0.068,0.12,20,,26.3,2.4
+2026-12-14,2026-12-14 15:31:23.228,F1,Fake genotype A,leaf,MS,3,SYNTHETIC,23.65,66.53,27.17,0.0,23.647,-158.167,0.18536,0.20119,0.0388,-0.96107,synthetic,0.85033,0.34067,0.40111,-0.4016,-0.0029,0.914,0.089,0.57,20,,34.4,4.6
+2026-12-14,2026-12-14 15:31:35.635,F1,Fake genotype A,leaf,MS,4,SYNTHETIC,29.86,60.62,-141.55,0.0,29.865,10.551,0.96214,-0.02369,0.25659,0.08884,synthetic,-0.85254,-0.15879,0.49795,-0.4921,0.0008,0.8652,0.016,0.45,20,,42.3,7.5
+2026-12-14,2026-12-14 15:31:46.956,F1,Fake genotype A,leaf,MS,5,SYNTHETIC,28.79,60.49,44.66,0.0,28.793,-175.665,0.03663,0.24845,0.0094,-0.96791,synthetic,0.87386,0.06624,0.48165,-0.4825,-0.0012,0.8761,0.112,0.43,20,,48.5,11.0
+2026-12-14,2026-12-14 15:31:56.938,F1,Fake genotype A,leaf,MS,6,SYNTHETIC,35.42,54.73,-148.23,0.0,35.42,17.23,0.94186,-0.04557,0.30077,0.14269,synthetic,-0.77835,-0.24138,0.57957,-0.5816,-0.0033,0.8139,0.078,0.75,20,,52.5,15.3
+2026-12-14,2026-12-14 15:32:11.318,F1,Fake genotype A,leaf,MS,7,SYNTHETIC,32.95,57.06,30.76,0.0,32.945,-161.764,0.15197,0.27997,0.04494,-0.94684,synthetic,0.79704,0.26261,0.54383,-0.5419,-0.001,0.8368,0.051,0.25,20,,60.4,20.2
+2026-12-14,2026-12-14 15:32:22.915,F1,Fake genotype A,leaf,MS,8,SYNTHETIC,41.27,49.39,-138.52,0.0,41.271,7.521,0.93383,-0.02312,0.35166,0.06138,synthetic,-0.74513,-0.09838,0.65962,-0.6613,0.0017,0.7498,0.108,0.48,20,,65.8,25.8
+2026-12-14,2026-12-14 15:32:35.520,F1,Fake genotype A,leaf,MS,9,SYNTHETIC,42.9,47.28,27.86,0.0,42.9,-158.858,0.17075,0.35948,0.06709,-0.91494,synthetic,0.68324,0.26421,0.68072,-0.6808,-0.0013,0.7334,0.066,0.15,20,,71.0,32.1
+2026-12-14,2026-12-14 15:32:51.467,F1,Fake genotype A,leaf,MS,10,SYNTHETIC,43.49,46.66,-148.64,0.0,43.488,17.644,0.91786,-0.05682,0.36608,0.14246,synthetic,-0.69138,-0.21991,0.68821,-0.6879,0.0032,0.7258,0.076,0.46,20,,72.7,39.0
+2026-12-14,2026-12-14 15:33:02.678,F1,Fake genotype A,leaf,MS,11,SYNTHETIC,41.1,49.13,26.92,0.0,41.095,-157.917,0.17934,0.34449,0.06722,-0.91905,synthetic,0.69833,0.28332,0.65731,-0.6569,-0.0008,0.7558,0.093,0.71,20,,70.6,46.7
+2026-12-14,2026-12-14 15:33:13.515,F1,Fake genotype A,leaf,MS,12,SYNTHETIC,52.99,37.25,-147.44,0.0,52.991,16.437,0.88578,-0.06377,0.44155,0.12793,synthetic,-0.57734,-0.17032,0.79854,-0.801,-0.0027,0.6052,0.132,0.36,20,,71.6,55.0
+2026-12-14,2026-12-14 15:33:23.770,F1,Fake genotype A,leaf,MS,13,SYNTHETIC,53.96,36.5,23.05,0.0,53.962,-154.052,0.20008,0.44211,0.10186,-0.86841,synthetic,0.52901,0.25743,0.80863,-0.8057,-0.0022,0.5865,0.099,0.32,20,,63.5,64.0
+2026-12-14,2026-12-14 15:33:36.275,F1,Fake genotype A,leaf,MS,14,SYNTHETIC,54.54,35.77,-146.24,0.0,54.539,15.241,0.88101,-0.06076,0.45413,0.11787,synthetic,-0.55975,-0.15251,0.81451,-0.8148,0.0007,0.583,0.083,0.53,20,,60.6,73.6
+2026-12-14,2026-12-14 15:33:46.128,F1,Fake genotype A,leaf,MS,15,SYNTHETIC,60.78,28.99,37.11,0.0,60.777,-168.105,0.08938,0.50314,0.05242,-0.85797,synthetic,0.47773,0.10063,0.87273,-0.8728,-0.0017,0.4858,0.054,0.33,20,,53.3,84.0
+2026-12-14,2026-12-14 15:34:00.136,F1,Fake genotype A,leaf,MS,16,SYNTHETIC,61.75,28.6,-146.15,-0.0,61.746,15.154,0.85081,-0.06766,0.50866,0.11318,synthetic,-0.45691,-0.12375,0.88086,-0.8835,0.0001,0.4724,0.07,0.6,20,,46.6,95.0
+2026-12-14,2026-12-14 15:34:13.776,F1,Fake genotype A,leaf,T1,1,SYNTHETIC,14.85,73.61,142.87,0.0,14.851,86.135,0.72442,-0.08825,0.09441,0.67713,synthetic,-0.06516,-0.9644,0.2563,-0.2536,-0.0003,0.9652,0.073,0.45,20,,28.4,0.9
+2026-12-14,2026-12-14 15:34:27.214,F1,Fake genotype A,leaf,T1,2,SYNTHETIC,26.17,68.83,-36.67,0.0,26.166,-94.332,0.66223,0.166,0.1539,-0.71429,synthetic,0.0678,0.89495,0.44098,-0.4431,0.0002,0.898,0.156,0.78,20,,37.3,3.1
+2026-12-14,2026-12-14 15:34:42.745,F1,Fake genotype A,leaf,T1,3,SYNTHETIC,24.81,59.12,129.28,0.0,24.811,99.72,0.62961,-0.16423,0.13849,0.74662,synthetic,0.15325,-0.89467,0.41962,-0.4202,-0.0029,0.9065,0.089,0.64,20,,49.3,6.5
+2026-12-14,2026-12-14 15:34:57.551,F1,Fake genotype A,leaf,T1,4,SYNTHETIC,31.01,60.48,-26.47,0.0,31.008,-104.53,0.58974,0.2114,0.1636,-0.76207,synthetic,0.21503,0.82968,0.51516,-0.5165,-0.0043,0.8568,0.048,0.29,20,,63.4,11.3
+2026-12-14,2026-12-14 15:35:09.170,F1,Fake genotype A,leaf,T1,5,SYNTHETIC,38.91,44.43,123.57,-0.0,38.911,105.428,0.5712,-0.265,0.20178,0.75019,synthetic,0.207,-0.75008,0.62812,-0.6259,-0.0002,0.7746,0.036,0.83,20,,69.9,17.5
+2026-12-14,2026-12-14 15:35:19.827,F1,Fake genotype A,leaf,T1,6,SYNTHETIC,36.28,46.8,-4.07,0.0,36.279,-126.932,0.42453,0.27854,0.13908,-0.85021,synthetic,0.48438,0.64439,0.59172,-0.5939,0.0037,0.812,0.045,0.33,20,,73.5,24.9
+2026-12-14,2026-12-14 15:35:29.850,F1,Fake genotype A,leaf,T1,7,SYNTHETIC,44.28,37.39,117.33,-0.0,44.285,111.673,0.52014,-0.31187,0.21166,0.76642,synthetic,0.26438,-0.66527,0.69822,-0.6948,-0.002,0.7154,0.103,0.49,20,,69.4,33.6
+2026-12-14,2026-12-14 15:35:40.843,F1,Fake genotype A,leaf,T1,8,SYNTHETIC,55.13,33.5,-8.84,-0.0,55.129,-122.158,0.42871,0.40503,0.22378,-0.77594,synthetic,0.30431,0.48402,0.82044,-0.8207,-0.0027,0.5713,0.072,0.45,20,,55.9,43.7
+2026-12-14,2026-12-14 15:35:50.217,F1,Fake genotype A,leaf,T1,9,SYNTHETIC,57.44,24.63,110.43,0.0,57.437,118.568,0.44795,-0.4131,0.24544,0.75396,synthetic,0.25738,-0.4727,0.8428,-0.8419,0.002,0.5385,0.091,0.41,20,,46.5,55.0
+2026-12-14,2026-12-14 15:36:05.342,F1,Fake genotype A,leaf,T2,1,SYNTHETIC,11.0,73.25,-74.04,0.0,11.003,-56.956,0.87495,0.04572,0.08427,-0.47463,synthetic,-0.53525,0.82285,0.19086,-0.1923,0.0006,0.9814,0.143,0.71,20,,30.7,0.8
+2026-12-14,2026-12-14 15:36:17.256,F1,Fake genotype A,leaf,T2,2,SYNTHETIC,21.16,67.4,129.07,-0.0,21.161,99.935,0.63229,-0.14059,0.1181,0.75266,synthetic,0.16089,-0.91859,0.36098,-0.3625,-0.0022,0.935,0.088,0.5,20,,45.5,3.3
+2026-12-14,2026-12-14 15:36:26.950,F1,Fake genotype A,leaf,T2,3,SYNTHETIC,26.63,54.46,-85.12,0.0,26.635,-45.885,0.89613,0.08979,0.21212,-0.37932,synthetic,-0.62224,0.64176,0.4483,-0.4464,0.0009,0.8917,0.066,0.45,20,,59.1,7.3
+2026-12-14,2026-12-14 15:36:40.447,F1,Fake genotype A,leaf,T2,4,SYNTHETIC,32.99,47.33,148.77,0.0,32.99,80.228,0.73329,-0.18294,0.21714,0.61779,synthetic,-0.14237,-0.82659,0.54449,-0.5451,-0.0002,0.8383,0.085,0.69,20,,69.4,13.1
+2026-12-14,2026-12-14 15:36:52.687,F1,Fake genotype A,leaf,T2,5,SYNTHETIC,40.35,41.75,-89.45,0.0,40.353,-41.547,0.87761,0.12233,0.32249,-0.33291,synthetic,-0.57034,0.50543,0.6475,-0.648,0.0004,0.7627,0.069,0.05,20,,71.8,20.4
+2026-12-14,2026-12-14 15:37:04.605,F1,Fake genotype A,leaf,T2,6,SYNTHETIC,42.27,38.31,153.0,-0.0,42.267,76.0,0.73501,-0.22197,0.28411,0.57425,synthetic,-0.17903,-0.71803,0.67259,-0.6691,-0.0031,0.7417,0.07,0.39,20,,60.4,29.4
+2026-12-14,2026-12-14 15:37:18.405,F1,Fake genotype A,leaf,T2,7,SYNTHETIC,41.85,26.8,-115.36,0.0,41.849,-15.639,0.92537,0.04859,0.35381,-0.12708,synthetic,-0.71733,0.20081,0.66716,-0.6678,0.0026,0.7461,0.132,0.64,20,,43.3,40.0
+2026-12-14,2026-12-14 15:37:31.153,F1,Fake genotype A,origin_end,,,SYNTHETIC,0.0,,-2.1,0.0,0.0,-128.9,0.4313,-0.0,-0.0,-0.90221,synthetic,0.62796,0.77824,0.0,0.0035,0.0009,1.0017,0.071,0.41,20,,,`,
+  'Your test, 15:18 (stem + 1 leaf)':`session_date,time,pot,genotype,frame_type,stem_id,leaf_rank,note,incl_from_horizontal_deg,inner_angle_to_stem_deg,heading_vs_origin_deg,roll_deg,pitch_deg,yaw_deg,q0,q1,q2,q3,quat_source,y_x,y_y,y_z,ax_g,ay_g,az_g,angle_sd_deg,gyro_mean_dps,n_samples,flag
+2026-12-14,2026-12-14 15:18:03.678,1,,origin_start,,,,-0.86,,,-0.872,-0.13,41.079,0.93442,-0.00671,-0.00372,0.35596,sensor,-0.657,0.75374,-0.01522,0.0019,-0.0152,1.0167,0.091,0.01,10,
+2026-12-14,2026-12-14 15:18:15.949,1,,main_stem,MS,,,3.12,,23.24,68.811,86.786,86.613,0.70508,-0.07642,0.69547,0.1152,sensor,-0.30582,0.95065,0.05228,-0.9984,0.0543,0.0176,0.276,2.45,10,
+2026-12-14,2026-12-14 15:18:38.629,1,,leaf,MS,1,,2.5,108.01,131.45,176.702,34.557,87.758,0.22568,0.68243,0.66724,-0.19504,sensor,0.99886,-0.00646,0.04737,-0.5582,0.043,-0.811,0.88,2.65,9,moving`,
+  'Your test, 15:20 (stem + 7 leaves)':`session_date,time,pot,genotype,frame_type,stem_id,leaf_rank,note,incl_from_horizontal_deg,inner_angle_to_stem_deg,heading_vs_origin_deg,roll_deg,pitch_deg,yaw_deg,q0,q1,q2,q3,quat_source,y_x,y_y,y_z,ax_g,ay_g,az_g,angle_sd_deg,gyro_mean_dps,n_samples,flag
+2026-12-14,2026-12-14 15:19:25.257,1,,origin_start,,,,-4.02,,,-4.253,-0.455,40.573,0.93909,-0.03275,-0.01636,0.34161,sensor,-0.64817,0.75787,-0.07416,0.0096,-0.0715,1.0174,0.13,1.25,10,
+2026-12-14,2026-12-14 15:19:30.640,1,,main_stem,MS,,,-11.44,,-0.71,-80.548,78.197,-39.1,0.69519,-0.31683,0.6171,0.18817,sensor,-0.64576,0.7364,-0.20177,-0.9836,-0.1991,0.0252,1.261,6.31,10,moving
+2026-12-14,2026-12-14 15:19:40.146,1,,leaf,MS,1,,-14.33,53.99,-56.23,-158.858,43.374,-68.357,0.3472,-0.71161,0.577,0.20001,sensor,-0.95829,-0.11375,-0.26217,-0.675,-0.2449,-0.681,1.965,5.37,10,moving
+2026-12-14,2026-12-14 15:19:46.166,1,,leaf,MS,2,,0.14,133.2,133.24,177.626,52.439,85.421,0.29968,0.66721,0.60843,-0.30774,sensor,0.99857,-0.04704,0.02525,-0.7608,0.0024,-0.5913,2.879,12.67,10,moving
+2026-12-14,2026-12-14 15:19:52.492,1,,leaf,MS,3,,6.25,34.37,-30.84,171.538,52.045,-115.316,0.32941,-0.53098,0.73059,0.27512,sensor,-0.94374,0.31808,0.0905,-0.7528,0.1048,-0.5904,3.66,16.4,9,moving
+2026-12-14,2026-12-14 15:19:56.966,1,,leaf,MS,4,,-1.37,103.82,102.87,176.453,43.434,115.228,0.3302,0.49603,0.78101,-0.18671,sensor,0.88476,0.46388,0.04493,-0.6292,-0.0229,-0.7218,1.677,17.45,10,moving
+2026-12-14,2026-12-14 15:20:03.579,1,,leaf,MS,5,,-1.81,48.95,-49.16,-176.104,56.6,-87.048,0.34906,-0.62817,0.61618,0.32211,sensor,-0.99929,0.00526,-0.0374,-0.8264,-0.0311,-0.5394,0.548,2.27,10,moving
+2026-12-14,2026-12-14 15:20:08.563,1,,leaf,MS,6,,7.36,133.38,132.28,168.612,53.877,79.019,-0.35025,-0.65002,-0.59482,0.3176,sensor,0.99274,-0.03016,0.1164,-0.7844,0.123,-0.5401,4.298,19.09,10,moving
+2026-12-14,2026-12-14 15:20:11.828,1,,leaf,MS,7,,8.56,128.24,126.73,132.908,78.176,47.331,-0.51926,-0.54865,-0.51718,0.40222,sensor,0.98649,0.06569,0.15008,-0.9764,0.1483,-0.1323,0.346,2.17,10,`
+};
+const $=id=>document.getElementById(id);
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function parseCSV(t){
+  const rows=[];let row=[],f='',q=false;
+  for(let i=0;i<t.length;i++){const c=t[i];
+    if(q){if(c==='"'){if(t[i+1]==='"'){f+='"';i++}else q=false}else f+=c}
+    else if(c==='"')q=true;else if(c===','){row.push(f);f=''}else if(c==='\n'||c==='\r'){if(c==='\r'&&t[i+1]==='\n')i++;row.push(f);f='';if(row.length>1||row[0]!=='')rows.push(row);row=[]}else f+=c}
+  if(f!==''||row.length){row.push(f);rows.push(row)}
+  const h=rows.shift()||[];return rows.map(r=>Object.fromEntries(h.map((k,i)=>[k,r[i]??''])));
+}
+let datasets={};for(const k in DATA)datasets[k]=parseCSV(DATA[k].trim());
+const D=Math.PI/180;
+const qm=(w,x,y,z)=>{const n=Math.hypot(w,x,y,z)||1;w/=n;x/=n;y/=n;z/=n;return [[1-2*(y*y+z*z),2*(x*y-w*z),2*(x*z+w*y)],[2*(x*y+w*z),1-2*(x*x+z*z),2*(y*z-w*x)],[2*(x*z-w*y),2*(y*z+w*x),1-2*(x*x+y*y)]]};
+const em=(r,p,y)=>{r*=D;p*=D;y*=D;const cr=Math.cos(r),sr=Math.sin(r),cp=Math.cos(p),sp=Math.sin(p),cy=Math.cos(y),sy=Math.sin(y);return [[cy*cp,cy*sp*sr-sy*cr,cy*sp*cr+sy*sr],[sy*cp,sy*sp*sr+cy*cr,sy*sp*cr-cy*sr],[-sp,cp*sr,cp*cr]]};
+const mv=(M,v)=>[M[0][0]*v[0]+M[0][1]*v[1]+M[0][2]*v[2],M[1][0]*v[0]+M[1][1]*v[1]+M[1][2]*v[2],M[2][0]*v[0]+M[2][1]*v[1]+M[2][2]*v[2]];
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const ang=(a,b)=>Math.acos(Math.max(-1,Math.min(1,dot(a,b))))/D;
+const azim=v=>Math.atan2(v[0],v[1])/D;
+const wrap=a=>((a+540)%360)-180;
+const rotZ=(v,a)=>{const c=Math.cos(a*D),s=Math.sin(a*D);return [v[0]*c-v[1]*s,v[0]*s+v[1]*c,v[2]]};
+const AX={'-x':[-1,0,0],'+x':[1,0,0],'+y':[0,1,0],'-y':[0,-1,0]};
+const WAX={'-x':[0,1,0],'+x':[0,1,0],'+y':[1,0,0],'-y':[1,0,0]};
+const num=v=>v===''||v==null?null:+v;
+
+/* ---------- three.js scene ---------- */
+const view=$('view');
+const ok=typeof THREE!=='undefined';
+let renderer,scene,camera,controls,group;
+if(ok){
+  renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});renderer.setPixelRatio(Math.min(2,devicePixelRatio));view.prepend(renderer.domElement);
+  scene=new THREE.Scene();camera=new THREE.PerspectiveCamera(40,1,1,2000);camera.position.set(110,90,150);
+  controls=new THREE.OrbitControls(camera,renderer.domElement);controls.target.set(0,35,0);controls.enableDamping=true;
+  scene.add(new THREE.HemisphereLight(0xffffff,0x6b5a40,.9));const dl=new THREE.DirectionalLight(0xffffff,.7);dl.position.set(60,120,80);scene.add(dl);
+  const grid=new THREE.GridHelper(200,20,0x8890b0,0xc0c6dc);grid.position.y=-20;grid.material.opacity=.35;grid.material.transparent=true;scene.add(grid);
+  const ro=new ResizeObserver(()=>{const w=view.clientWidth,h=view.clientHeight;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix()});ro.observe(view);
+  (function loop(){requestAnimationFrame(loop);controls.update();renderer.render(scene,camera)})();
+}else{$('hint').textContent='3D library did not load. The table still works.'}
+const W=v=>new THREE.Vector3(v[0],v[2],-v[1]);   // world (x east, y forward, z up) to three (x, y up, z)
+
+let meshes={},selId=null;
+function build(){
+  const rows=(datasets[$('ds').value]||[]).filter(r=>r.pot===$('potSel').value);
+  const axis=$('axis').value;
+  const O=rows.find(r=>r.frame_type==='origin_start'),E=rows.find(r=>r.frame_type==='origin_end');
+  const t=r=>Date.parse(r.time.replace(' ','T'));
+  const frames=rows.map((r,i)=>{
+    const M=r.q0!==''?qm(+r.q0,+r.q1,+r.q2,+r.q3):em(+r.roll_deg,+r.pitch_deg,+r.yaw_deg);
+    return {r,i,id:i,ruler:mv(M,AX[axis]),wid:mv(M,WAX[axis])};
+  });
+  const fO=frames.find(f=>f.r.frame_type==='origin_start'),fE=frames.find(f=>f.r.frame_type==='origin_end');
+  const a0=fO?azim(fO.ruler):0,drift=fO&&fE?wrap(azim(fE.ruler)-azim(fO.ruler)):0;
+  const t0=fO?t(fO.r):0,t1=fE?t(fE.r):0;
+  for(const f of frames){
+    let a=a0;
+    if($('drift').checked&&fE&&t1>t0)a+=drift*Math.min(1,Math.max(0,(t(f.r)-t0)/(t1-t0)));
+    f.ruler=rotZ(f.ruler,a);f.wid=rotZ(f.wid,a);
+  }
+  const stems={};for(const f of frames)if(f.r.frame_type==='main_stem'||f.r.frame_type==='tiller')stems[f.r.stem_id]=f;
+  for(const f of frames){
+    f.fromV=90-Math.asin(Math.max(-1,Math.min(1,f.ruler[2])))/D;
+    f.head=f.r.frame_type==='origin_start'?0:wrap(azim(f.ruler));
+    if(f.r.frame_type==='leaf'&&stems[f.r.stem_id])f.inner=ang(stems[f.r.stem_id].ruler,f.ruler);
+  }
+  const leaves=frames.filter(f=>f.r.frame_type==='leaf');
+  const nT=frames.filter(f=>f.r.frame_type==='tiller').length;
+  const g=rows[0]?.genotype||'';
+  $('title').textContent=rows.length?`Pot ${rows[0].pot}: ${stems.MS?'main stem':'no main stem'}, ${nT} tiller${nT===1?'':'s'}, ${leaves.length} leaves`:'No frames';
+  $('subtitle').textContent=(g?g+'. ':'')+(fO&&fE?`Heading drift between origin captures: ${drift.toFixed(1)}°.`:'No closing origin capture, so heading drift is not known for this pot.');
+  const inn=leaves.filter(f=>f.inner!=null).map(f=>f.inner);
+  const mean=inn.length?inn.reduce((a,b)=>a+b,0)/inn.length:null;
+  $('stats').innerHTML=[[leaves.length,'leaves'],[mean==null?'--':mean.toFixed(0)+'°','mean inner angle'],[stems.MS?stems.MS.fromV.toFixed(1)+'°':'--','main stem from vertical']].map(([v,l])=>`<div><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join('');
+  const nMove=frames.filter(f=>f.r.flag).length;
+  $('warn').textContent=nMove?`${nMove} of ${frames.length} captures were flagged as moving. Treat their angles as rough.`:'';
+  $('tb').innerHTML=frames.map(f=>{const r=f.r,lab=r.frame_type==='leaf'?`${r.stem_id} leaf ${r.leaf_rank}`:r.frame_type==='main_stem'?'Main stem':r.frame_type==='tiller'?'Tiller '+r.stem_id.slice(1):r.frame_type==='origin_start'?'Origin (start)':'Origin (end)';
+    return `<tr data-id="${f.id}" class="${r.flag?'mv':''}${selId===f.id?' sel':''}"><td>${esc(lab)}</td><td class="n">${f.inner!=null?f.inner.toFixed(1):''}</td><td class="n">${/origin/.test(r.frame_type)?'':f.fromV.toFixed(1)}</td><td class="n">${f.head.toFixed(0)}</td></tr>`}).join('');
+  if(!ok)return;
+  if(group)scene.remove(group);group=new THREE.Group();scene.add(group);meshes={};
+  const Rp=12;
+  const pot=new THREE.Mesh(new THREE.CylinderGeometry(Rp+1.5,Rp-2.5,20,48,1,true),new THREE.MeshStandardMaterial({color:0xb5562d,side:THREE.DoubleSide,roughness:.9}));pot.position.y=-10;group.add(pot);
+  const soil=new THREE.Mesh(new THREE.CircleGeometry(Rp+1.2,48),new THREE.MeshStandardMaterial({color:0x4a3626,roughness:1}));soil.rotation.x=-Math.PI/2;soil.position.y=-.3;group.add(soil);
+  if(fO){const d=fO.ruler,h=Math.hypot(d[0],d[1])||1,mark=[-d[0]/h*Rp,-d[1]/h*Rp,0];
+    const m=new THREE.Mesh(new THREE.SphereGeometry(1.2,16,12),new THREE.MeshStandardMaterial({color:0xffb000}));m.position.copy(W(mark));group.add(m);meshes[fO.id]=[m];
+    const line=new THREE.Line(new THREE.BufferGeometry().setFromPoints([W(mark),W([0,0,0])]),new THREE.LineBasicMaterial({color:0xffb000}));group.add(line);}
+  const stemLen={},base={};
+  for(const id in stems){
+    const s=stems[id],ins=leaves.filter(f=>f.r.stem_id===id).map(f=>num(f.r.insertion_height_cm)).filter(v=>v!=null);
+    const n=leaves.filter(f=>f.r.stem_id===id).length;
+    stemLen[id]=num(s.r.stem_length_cm)??(ins.length?Math.max(...ins)+8:Math.max(id==='MS'?60:40,n*6+8));
+    const d=s.ruler,h=Math.hypot(d[0],d[1])||1;base[id]=id==='MS'?[0,0,0]:[d[0]/h*1.5,d[1]/h*1.5,0];
+    const a=W(base[id]),b=W(base[id].map((v,k)=>v+d[k]*stemLen[id]));
+    const cyl=new THREE.Mesh(new THREE.CylinderGeometry(id==='MS'?.9:.7,id==='MS'?1.3:1,stemLen[id],12),new THREE.MeshStandardMaterial({color:id==='MS'?0x9a8a3a:0xa89a52,roughness:.8}));
+    cyl.position.copy(a.clone().add(b).multiplyScalar(.5));cyl.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),b.clone().sub(a).normalize());group.add(cyl);meshes[s.id]=[cyl];
+  }
+  for(const f of leaves){
+    const id=f.r.stem_id;if(!stems[id])continue;
+    const rank=+f.r.leaf_rank||1,n=leaves.filter(x=>x.r.stem_id===id).length;
+    const L=num(f.r.leaf_length_cm)??35,hIns=num(f.r.insertion_height_cm)??rank*6;
+    const sd=stems[id].ruler,p0=base[id].map((v,k)=>v+sd[k]*Math.min(hIns,stemLen[id]-2));
+    const d=f.ruler,wv=f.wid,droop=$('droop').checked?.55:0,S=18,pos=[],idx=[];
+    for(let i=0;i<=S;i++){const s=i/S,c=[0,1,2].map(k=>p0[k]+d[k]*s*L-(k===2?droop*s*s*L:0)),w=(num(f.r.leaf_width_cm)??.075*L)*Math.pow(Math.sin(Math.PI*Math.min(.98,s*.9+.06)),.7)/2;
+      const a=W(c.map((v,k)=>v+wv[k]*w)),b=W(c.map((v,k)=>v-wv[k]*w));pos.push(a.x,a.y,a.z,b.x,b.y,b.z);
+      if(i<S){const j=i*2;idx.push(j,j+1,j+2,j+1,j+3,j+2)}}
+    const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));geo.setIndex(idx);geo.computeVertexNormals();
+    const col=new THREE.Color().setHSL(.28-.06*(rank-1)/Math.max(1,n-1),.55,.32+.12*(rank-1)/Math.max(1,n-1));
+    const m=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({color:col,side:THREE.DoubleSide,roughness:.7}));group.add(m);meshes[f.id]=[m];
+  }
+  highlight();
+}
+function highlight(){
+  for(const id in meshes)for(const m of meshes[id])if(m.material.emissive)m.material.emissive.setHex(+id===selId?0x664400:0x000000);
+  for(const tr of $('tb').children)tr.classList.toggle('sel',+tr.dataset.id===selId);
+}
+function fillPots(){
+  const pots=[...new Set((datasets[$('ds').value]||[]).map(r=>r.pot))];
+  $('potSel').innerHTML=pots.map(p=>`<option>${esc(p)}</option>`).join('');
+}
+function fillDs(sel){$('ds').innerHTML=Object.keys(datasets).map(k=>`<option${k===sel?' selected':''}>${esc(k)}</option>`).join('')}
+fillDs();fillPots();build();
+$('ds').onchange=()=>{selId=null;fillPots();build()};
+$('potSel').onchange=()=>{selId=null;build()};
+$('axis').onchange=build;$('drift').onchange=build;$('droop').onchange=build;
+$('tb').onclick=e=>{const tr=e.target.closest('tr');if(!tr)return;selId=+tr.dataset.id===selId?null:+tr.dataset.id;highlight()};
+$('file').onchange=async()=>{const f=$('file').files[0];if(!f)return;try{const rows=parseCSV(await f.text());if(!rows.length||!('frame_type' in rows[0]))throw 0;datasets[f.name]=rows;fillDs(f.name);fillPots();selId=null;build()}catch(e){$('warn').textContent='That file does not look like an IMU frames export.'}};
+}
+</script>
+</body>
+</html>

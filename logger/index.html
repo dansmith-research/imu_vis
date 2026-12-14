@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sorghum IMU frames</title>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@600&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0a0d18);--ink:light-dark(#0b0b0b,#eef0f6);--mut:light-dark(#555,#9aa0b4);--zone:light-dark(#eef2ff,#141a2e);--acc:#1240e0;--bad:#d4002b;--ok:#0a7d3b;--line:light-dark(#d5dbef,#262d47)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,.big,.step{font-family:"Space Grotesk",Inter,sans-serif;font-weight:600}
+button,select,input{font:inherit;font-size:16px;min-height:44px;border-radius:6px}
+button{background:var(--acc);color:#fff;border:0;padding:0 16px;cursor:pointer}
+button.alt{background:transparent;color:var(--ink);border:1px solid var(--line)}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #ffb000;outline-offset:2px}
+input,select{border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 10px;width:100%}
+label{font-size:13px;color:var(--mut);display:block;margin-bottom:4px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{background:var(--acc);color:#fff;padding:12px 16px;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+header h1{margin:0;font-size:22px;line-height:1.05;flex:1 1 180px}
+header button{background:#fff;color:var(--acc)}
+header button.alt{background:transparent;color:#fff;border-color:#ffffff88}
+#status{width:100%;font-size:14px;opacity:.9}
+#status.ok::before{content:"● ";color:#7dffb0}
+</style>
+<header>
+  <h1>Sorghum IMU frames</h1>
+  <button id="bConnect">Connect sensor</button>
+  <button id="bAll" class="alt">All devices</button>
+  <button id="bDemo" class="alt">Demo</button>
+  <div id="status">Not connected</div>
+</header>
+
+<style>
+main{max-width:1240px;margin:0 auto;padding:16px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:16px}
+.panel{background:var(--zone);border-radius:10px;padding:16px}
+.row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.step{font-size:clamp(26px,6vw,38px);line-height:1.05;margin:12px 0 6px}
+#instr{margin:0 0 10px;color:var(--mut)}
+#bCap{width:100%;min-height:104px;font-size:30px;font-family:"Space Grotesk",Inter,sans-serif}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.btns button{flex:1 1 140px}
+#flash{min-height:24px;margin-top:8px;font-weight:600}
+#flash.bad{color:var(--bad)}#flash.ok{color:var(--ok)}
+.big{font-size:clamp(52px,13vw,96px);line-height:1;margin:4px 0}
+.sub{display:flex;flex-wrap:wrap;gap:16px;color:var(--mut);font-size:14px}
+.sub b{color:var(--ink)}
+#still{display:inline-block;padding:4px 10px;border-radius:99px;font-weight:600;font-size:14px;background:var(--bad);color:#fff;margin-top:10px}
+#still.on{background:var(--ok)}
+#demoBox{display:none;margin-top:12px}
+.meas{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:10px 0}
+.meas input{font-size:20px;font-variant-numeric:tabular-nums}
+.sen{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+.sen button{min-width:44px;padding:0 10px;background:var(--bg);color:var(--ink);border:1px solid var(--line)}
+.sen button.sel{background:var(--ink);color:var(--bg)}
+.chkl{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--ink);margin:0}
+.chkl input{width:20px;height:20px;min-height:0}
+</style>
+<main>
+  <section class="panel" aria-label="Current step">
+    <div class="row2">
+      <div><label for="pot">Pot ID</label><input id="pot" autocomplete="off"></div>
+      <div><label for="geno">Genotype</label><input id="geno" autocomplete="off"></div>
+    </div>
+    <div class="step" id="stepTitle">Origin</div>
+    <p id="instr"></p>
+    <div id="leafMeas">
+      <div class="meas">
+        <div><label for="lLen">Leaf length (cm)</label><input id="lLen" type="number" inputmode="decimal" step="0.1" min="0"></div>
+        <div><label for="lWid">Width (cm)</label><input id="lWid" type="number" inputmode="decimal" step="0.1" min="0"></div>
+        <div><label for="lIns">Collar height (cm)</label><input id="lIns" type="number" inputmode="decimal" step="0.1" min="0"></div>
+      </div>
+      <div class="sen" id="sen"><label style="margin:0 6px 0 0">Senescence</label></div>
+      <label class="chkl" style="margin-bottom:10px"><input type="checkbox" id="lTip"> Tip damaged (length affected)</label>
+    </div>
+    <div id="stemMeas" class="meas" style="grid-template-columns:minmax(0,1fr)">
+      <div><label for="sLen">Stem or tiller length, soil to tip (cm, optional)</label><input id="sLen" type="number" inputmode="decimal" step="0.1" min="0"></div>
+    </div>
+    <div><label for="note">Note for this capture (optional)</label><input id="note" autocomplete="off" placeholder="e.g. senesced, tip damaged"></div>
+    <button id="bCap" style="margin-top:12px">Capture</button>
+    <div class="btns">
+      <button id="bNext" class="alt"></button>
+      <button id="bBack" class="alt">Back one step</button>
+      <button id="bSkip" class="alt">Skip</button>
+    </div>
+    <div id="flash"></div>
+  </section>
+
+  <section class="panel" aria-label="Live reading">
+    <label id="liveLbl">Ruler from horizontal</label>
+    <div class="big"><span id="live">--</span>°</div>
+    <style>
+    #s3{position:relative;height:270px;perspective:700px;perspective-origin:50% 40%;overflow:hidden;background:var(--bg);border-radius:8px;margin:4px 0 8px}
+    #s3 .o{position:absolute;left:50%;top:45%;width:0;height:0;transform-style:preserve-3d;transition:transform .12s linear}
+    #s3 .f{position:absolute;backface-visibility:visible}
+    #gnd{background:repeating-linear-gradient(0deg,transparent 0 39px,light-dark(#c9d2ec,#2a3352) 39px 40px),repeating-linear-gradient(90deg,transparent 0 39px,light-dark(#c9d2ec,#2a3352) 39px 40px);border-radius:50%;opacity:.8}
+    #s3 .lbl{position:absolute;left:10px;bottom:8px;font-size:12px;color:var(--mut)}
+    @media (prefers-reduced-motion:reduce){#s3 .o{transition:none}}
+    </style>
+    <div id="s3" aria-label="3D view of the ruler at its current orientation">
+      <div class="o" id="gO"><div class="f" id="gnd" style="width:300px;height:300px;left:-150px;top:-150px"></div>
+</div>
+      <div class="o" id="stemO"></div>
+      <div class="o" id="rO"></div>
+      <span class="lbl" id="s3l"></span>
+    </div>
+    <div class="sub">
+      <span id="live2Lbl">Heading vs origin</span><b id="live2" style="margin-left:-10px">--</b>
+      <span>Roll <b id="r">--</b></span><span>Pitch <b id="p">--</b></span><span>Yaw <b id="y">--</b></span>
+      <span>Rate <b id="rate">0</b> Hz</span>
+    </div>
+    <span id="still">No data</span>
+    <div id="demoBox">
+      <label>Simulated roll / pitch / yaw</label>
+      <input type="range" id="dR" min="-180" max="180" value="60">
+      <input type="range" id="dP" min="-89" max="89" value="0">
+      <input type="range" id="dY" min="-180" max="180" value="20">
+    </div>
+    <p style="font-size:13px;color:var(--mut);margin:12px 0 0">Capture triggers: the button, Space or Enter (outside text boxes), Page Down / Page Up (presenter clicker), Volume Up (shutter remote).</p>
+  </section>
+</main>
+
+<style>
+.wrap{max-width:1240px;margin:0 auto;padding:0 16px 16px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+.bar h2{margin:0;font-size:20px;flex:1 1 200px}
+#tree{font-size:14px;color:var(--mut);margin:0 0 8px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:7px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:13px;color:var(--mut);font-weight:600}
+td.num{font-variant-numeric:tabular-nums}
+tr.mv td{color:var(--bad)}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+<section class="wrap" aria-label="This pot">
+  <div class="bar">
+    <h2>This pot: <span id="potCount">0</span> frames</h2>
+    <button id="bCsv">Download CSV (all pots)</button>
+    <button id="bCopy" class="alt">Copy CSV</button>
+    <button id="bClear" class="alt">Clear all data</button>
+  </div>
+  <p id="tree"></p>
+  <table class="stack">
+    <thead><tr><th>Time</th><th>Frame</th><th>From horiz °</th><th>Inner angle to stem °</th><th>Heading vs origin °</th><th>Note</th></tr></thead>
+    <tbody id="tb"></tbody>
+  </table>
+  <p style="font-size:13px;color:var(--mut)">All pots in storage: <b id="allCount">0</b> frames.</p>
+</section>
+
+<style>
+details{max-width:1240px;margin:0 auto 24px;padding:0 16px}
+summary{font-family:"Space Grotesk",Inter,sans-serif;font-weight:600;font-size:18px;cursor:pointer;min-height:44px;display:flex;align-items:center}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:14px;margin-top:8px}
+.grid p{font-size:13px;color:var(--mut);margin:6px 0}
+#log{font-size:12px;max-height:200px;overflow:auto;background:var(--zone);padding:10px;border-radius:6px;white-space:pre-wrap}
+</style>
+<details>
+  <summary>Setup</summary>
+  <div class="grid">
+    <div class="panel">
+      <label for="win">Averaging window (s)</label><input id="win" type="number" step="0.1" min="0.2" max="5">
+      <p>Readings are averaged over this window when you press Capture. Hold still for that long.</p>
+    </div>
+    <div class="panel">
+      <label for="rateSel">Sensor output rate</label>
+      <div class="bar" style="margin:0"><select id="rateSel" style="flex:1"><option value="6">10 Hz</option><option value="7" selected>20 Hz</option><option value="8">50 Hz</option></select><button id="bRate" class="alt">Send</button></div>
+      <label style="margin-top:10px">Heading algorithm</label>
+      <div class="bar" style="margin:0"><button id="b9" class="alt">9-axis (magnetometer)</button><button id="b6" class="alt">6-axis (gyro only)</button></div>
+      <p>Untested commands for this unit. 9-axis heading is absolute but upset by steel nearby. 6-axis drifts slowly. The origin closure error shows which one behaves better.</p>
+    </div>
+    <div class="panel">
+      <label>Leaf rank</label>
+      <p>Count leaves from the bottom of each stem (oldest emerged true leaf = 1), as in the protocol. Skip senesced leaves or capture them with a note.</p>
+    </div>
+  </div>
+  <label style="margin-top:14px">Connection log</label>
+  <pre id="log"></pre>
+</details>
+
+<script>
+{
+const SVC='0000ffe5-0000-1000-8000-00805f9a34fb',NOTIFY='0000ffe4-0000-1000-8000-00805f9a34fb',WRITE='0000ffe9-0000-1000-8000-00805f9a34fb';
+const EXTRA=[0xffe0,0xfff0,'6e400001-b5a3-f393-e0a9-e50e24dcca9e'];
+const $=id=>document.getElementById(id);
+const D=Math.PI/180;
+let dev=null,wch=null,buf=new Uint8Array(0),samples=[],cur=null,rateCount=0,wake=null,actx=null,demoT=null,part={},quat=null,pkts=0;
+let cfg={win:1,pot:'1',geno:''},recs=[],st=null,hist=[];
+const fresh=()=>({phase:'origin',stem:0,nT:0,rank:1});
+try{const s=JSON.parse(localStorage.getItem('imuFrames')||'{}');if(s.cfg)Object.assign(cfg,s.cfg);recs=s.recs||[];st=s.st||null;hist=s.hist||[]}catch(e){}
+if(!st)st=fresh();
+function save(){try{localStorage.setItem('imuFrames',JSON.stringify({cfg,recs,st,hist:hist.slice(-200)}))}catch(e){flash('Storage full or blocked: export now','bad')}}
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pad=n=>String(n).padStart(2,'0');
+const stamp=d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3,'0')}`;
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+function log(m){const l=$('log');l.textContent=(new Date().toLocaleTimeString()+'  '+m+'\n'+l.textContent).slice(0,6000)}
+function setStatus(t,ok){$('status').textContent=t;$('status').className=ok?'ok':''}
+function flash(t,k){const f=$('flash');f.textContent=t;f.className=k||''}
+
+/* ---------- Bluetooth ---------- */
+async function connect(all){
+  if(!navigator.bluetooth){setStatus('No Web Bluetooth here. Use Chrome on Android or a PC, or Bluefy on iPhone.');return}
+  try{
+    const opts=all?{acceptAllDevices:true,optionalServices:[SVC,...EXTRA]}:{filters:[{namePrefix:'WT'},{services:[SVC]}],optionalServices:[SVC,...EXTRA]};
+    dev=await navigator.bluetooth.requestDevice(opts);
+    dev.addEventListener('gattserverdisconnected',()=>{setStatus('Disconnected. Press Connect again.');log('Disconnected');wch=null});
+    setStatus('Connecting to '+(dev.name||'device')+'...');
+    const srv=await dev.gatt.connect();
+    let svc;
+    try{svc=await srv.getPrimaryService(SVC)}catch(e){
+      const list=await srv.getPrimaryServices().catch(()=>[]);
+      log('Service FFE5 not found. Services seen: '+(list.map(s=>s.uuid).join(', ')||'none'));
+      throw new Error('WitMotion service not found (see Setup log)');
+    }
+    const n=await svc.getCharacteristic(NOTIFY);
+    try{wch=await svc.getCharacteristic(WRITE)}catch(e){wch=null;log('No write characteristic')}
+    n.addEventListener('characteristicvaluechanged',ev=>{const v=ev.target.value;feed(new Uint8Array(v.buffer,v.byteOffset,v.byteLength))});
+    await n.startNotifications();
+    if(demoT)demo(false);
+    setStatus('Connected: '+(dev.name||'sensor'),true);log('Connected to '+(dev.name||'device'));
+    keepAwake();
+  }catch(e){setStatus('Not connected: '+e.message);log('Error: '+e.message)}
+}
+function feed(b){
+  const nb=new Uint8Array(buf.length+b.length);nb.set(buf);nb.set(b,buf.length);buf=nb;
+  let i=0;
+  while(i<buf.length-1){
+    if(buf[i]!==0x55){i++;continue}
+    const t=buf[i+1];
+    if(t===0x61||t===0x71){if(buf.length-i<20)break;const p=buf.subarray(i,i+20);t===0x61?p61(p):p71(p);i+=20}
+    else if(t>=0x50&&t<=0x5a){if(buf.length-i<11)break;const p=buf.subarray(i,i+11);let s=0;for(let k=0;k<10;k++)s+=p[k];if((s&255)===p[10]){pStd(p);i+=11}else i++}
+    else i++;
+  }
+  buf=buf.slice(i);if(buf.length>512)buf=buf.slice(-64);
+  if(++pkts===1)log('First data ('+b.length+' bytes): '+Array.from(b.slice(0,20),x=>x.toString(16).padStart(2,'0')).join(' '));
+}
+const i16=(p,o)=>{const v=p[o]|(p[o+1]<<8);return v>32767?v-65536:v};
+const A=16/32768,G=2000/32768,R=180/32768;
+function p61(p){push({ax:i16(p,2)*A,ay:i16(p,4)*A,az:i16(p,6)*A,gx:i16(p,8)*G,gy:i16(p,10)*G,gz:i16(p,12)*G,roll:i16(p,14)*R,pitch:i16(p,16)*R,yaw:i16(p,18)*R})}
+function p71(p){const reg=p[2]|(p[3]<<8);if(reg===0x51)quat={q0:i16(p,4)/32768,q1:i16(p,6)/32768,q2:i16(p,8)/32768,q3:i16(p,10)/32768,t:performance.now()}}
+function pStd(p){
+  const t=p[1];
+  if(t===0x51)Object.assign(part,{ax:i16(p,2)*A,ay:i16(p,4)*A,az:i16(p,6)*A});
+  else if(t===0x52)Object.assign(part,{gx:i16(p,2)*G,gy:i16(p,4)*G,gz:i16(p,6)*G});
+  else if(t===0x59)quat={q0:i16(p,2)/32768,q1:i16(p,4)/32768,q2:i16(p,6)/32768,q3:i16(p,8)/32768,t:performance.now()};
+  else if(t===0x53){Object.assign(part,{roll:i16(p,2)*R,pitch:i16(p,4)*R,yaw:i16(p,6)*R});if(part.ax!==undefined)push({...part})}
+}
+function push(s){s.t=performance.now();cur=s;samples.push(s);rateCount++;const cut=s.t-10000;while(samples.length&&samples[0].t<cut)samples.shift()}
+const send=a=>wch.writeValueWithoutResponse?wch.writeValueWithoutResponse(new Uint8Array(a)):wch.writeValue(new Uint8Array(a));
+async function cmd(reg,val){
+  if(!wch){flash('Connect the sensor first','bad');return}
+  try{await send([0xFF,0xAA,0x69,0x88,0xB5]);await sleep(150);await send([0xFF,0xAA,reg,val,0x00]);await sleep(150);await send([0xFF,0xAA,0x00,0x00,0x00]);log('Sent reg 0x'+reg.toString(16)+' = '+val);flash('Command sent','ok')}
+  catch(e){log('Command error: '+e.message);flash('Command failed','bad')}
+}
+async function readQuat(){
+  if(!wch)return null;const t0=performance.now();
+  try{await send([0xFF,0xAA,0x27,0x51,0x00])}catch(e){return null}
+  for(let k=0;k<8;k++){await sleep(40);if(quat&&quat.t>t0)return quat}
+  return null;
+}
+async function keepAwake(){try{if('wakeLock' in navigator&&document.visibilityState==='visible')wake=await navigator.wakeLock.request('screen')}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&(dev||demoT))keepAwake()});
+
+/* ---------- Geometry ----------
+   Assumes WitMotion Euler order Z-Y-X: R = Rz(yaw) Ry(pitch) Rx(roll). Raw angles are exported so this can be redone. */
+function yVec(roll,pitch,yaw){
+  const f=roll*D,t=pitch*D,p=yaw*D,cf=Math.cos(f),sf=Math.sin(f),ct=Math.cos(t),stt=Math.sin(t),cp=Math.cos(p),sp=Math.sin(p);
+  return [-(cp*ct), -(sp*ct), stt]; /* ruler tip = sensor -X (confirmed from test captures) */
+}
+function eulerToQuat(roll,pitch,yaw){
+  const cr=Math.cos(roll*D/2),sr=Math.sin(roll*D/2),cp=Math.cos(pitch*D/2),sp=Math.sin(pitch*D/2),cy=Math.cos(yaw*D/2),sy=Math.sin(yaw*D/2);
+  return {q0:cr*cp*cy+sr*sp*sy,q1:sr*cp*cy-cr*sp*sy,q2:cr*sp*cy+sr*cp*sy,q3:cr*cp*sy-sr*sp*cy};
+}
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const ang=(a,b)=>Math.acos(Math.max(-1,Math.min(1,dot(a,b)/(Math.hypot(...a)*Math.hypot(...b)))))/D;
+const azim=v=>Math.atan2(v[0],v[1])/D;
+const wrap=a=>((a+540)%360)-180;
+function circMean(arr){let s=0,c=0;for(const a of arr){s+=Math.sin(a*D);c+=Math.cos(a*D)}return Math.atan2(s,c)/D}
+function win(){
+  if(!cur||performance.now()-cur.t>1000)return null;
+  const t0=performance.now()-cfg.win*1000,w=samples.filter(s=>s.t>=t0);if(!w.length)return null;
+  const m=k=>w.reduce((a,s)=>a+(s[k]||0),0)/w.length;
+  const ax=m('ax'),ay=m('ay'),az=m('az'),roll=circMean(w.map(s=>s.roll)),pitch=m('pitch'),yaw=circMean(w.map(s=>s.yaw));
+  const incs=w.map(s=>Math.asin(Math.max(-1,Math.min(1,-s.ax/(Math.hypot(s.ax,s.ay,s.az)||1))))/D),im=incs.reduce((a,b)=>a+b,0)/incs.length;
+  const sd=incs.length>1?Math.sqrt(incs.reduce((a,b)=>a+(b-im)**2,0)/(incs.length-1)):0;
+  const gyro=w.reduce((a,s)=>a+Math.hypot(s.gx||0,s.gy||0,s.gz||0),0)/w.length;
+  const incl=Math.asin(Math.max(-1,Math.min(1,-ax/(Math.hypot(ax,ay,az)||1))))/D;
+  const cross=Math.asin(Math.max(-1,Math.min(1,ay/(Math.hypot(ax,ay,az)||1))))/D;
+  return {n:w.length,ax,ay,az,roll,pitch,yaw,incl,cross,sd,gyro,v:yVec(roll,pitch,yaw)};
+}
+const moving=w=>w.gyro>5||w.sd>0.5;
+
+/* ---------- Workflow ---------- */
+const stemName=i=>i===0?'Main stem':'Tiller '+i;
+const stemId=i=>i===0?'MS':'T'+i;
+const potRecs=()=>recs.filter(r=>r.pot===cfg.pot);
+const findRec=(type,sid)=>potRecs().filter(r=>r.frame_type===type&&(sid===undefined||r.stem_id===sid)).pop();
+function stepInfo(){
+  switch(st.phase){
+    case 'origin':return {title:'Origin',instr:"Lay the ruler from the pot's origin mark to the base of the main stem, ruler tip pointing at the stem.",next:null};
+    case 'stems':return st.stem===0?{title:'Main stem',instr:'Hold the ruler along the main stem, pointing up away from the soil.',next:null}
+      :{title:'Tiller '+st.stem,instr:'Hold the ruler along tiller '+st.stem+', pointing away from the soil. If there are no more tillers, press the button below.',next:st.stem===1?'No tillers':'No more tillers'};
+    case 'leaves':return {title:`${stemName(st.stem)}, leaf ${st.rank}`,instr:`Lay the ruler on leaf ${st.rank} of ${stemName(st.stem).toLowerCase()}, along the midrib, pointing away from the stem.`,next:'Last leaf on '+stemName(st.stem).toLowerCase()+' done'};
+    case 'closure':return {title:'Origin again (drift check)',instr:'Lay the ruler from the origin mark to the stem base again, as at the start.',next:null};
+    default:return {title:'Pot done',instr:'',next:null};
+  }
+}
+function advanceAfterCapture(){
+  if(st.phase==='origin'){st.phase='stems';st.stem=0}
+  else if(st.phase==='stems'){st.stem++}
+  else if(st.phase==='leaves'){st.rank++}
+  else if(st.phase==='closure'){st.phase='done'}
+}
+function nextButton(){
+  hist.push({st:{...st},pot:cfg.pot,rec:null});
+  if(st.phase==='stems'){st.nT=st.stem-1;st.phase='leaves';st.stem=0;st.rank=1}
+  else if(st.phase==='leaves'){st.stem++;st.rank=1;if(st.stem>st.nT)st.phase='closure'}
+  save();renderAll();
+}
+function skip(){
+  if(st.phase==='done')return;
+  hist.push({st:{...st},pot:cfg.pot,rec:null});
+  advanceAfterCapture();save();renderAll();flash('Skipped','ok');
+}
+function back(){
+  const h=hist.length?hist[hist.length-1]:null;
+  if(!h||h.pot!==cfg.pot){flash('Nothing to go back to for this pot','bad');return}
+  hist.pop();st=h.st;
+  if(h.rec){const i=recs.findIndex(r=>r.id===h.rec);if(i>=0)recs.splice(i,1)}
+  save();renderAll();flash('Went back one step','ok');
+}
+let sen='';
+function meas(type){
+  const v=id=>{const x=$(id).value.trim();return x===''?'':+x};
+  if(type==='leaf')return {leaf_length_cm:v('lLen'),leaf_width_cm:v('lWid'),insertion_height_cm:v('lIns'),leaf_senescence_1to5:sen,tip_damage:$('lTip').checked?'yes':''};
+  if(type==='main_stem'||type==='tiller')return {stem_length_cm:v('sLen')};
+  return {};
+}
+function clearMeas(){['lLen','lWid','lIns','sLen'].forEach(id=>$(id).value='');$('lTip').checked=false;sen='';renderSen()}
+function renderSen(){$('sen').innerHTML='<label style="margin:0 6px 0 0">Senescence</label>'+[1,2,3,4,5].map(n=>`<button type="button" data-s="${n}" class="${String(sen)===String(n)?'sel':''}">${n}</button>`).join('')}
+async function capture(){
+  if(st.phase==='done'){flash('Pot done. Press Next pot.','bad');return}
+  const w=win();
+  if(!w){flash('No data from the sensor','bad');beep(160);return}
+  const q=(await readQuat())||null,qe=eulerToQuat(w.roll,w.pitch,w.yaw);
+  let type,sid='',rank='';
+  if(st.phase==='origin')type='origin_start';
+  else if(st.phase==='closure')type='origin_end';
+  else if(st.phase==='stems'){type=st.stem===0?'main_stem':'tiller';sid=stemId(st.stem)}
+  else {type='leaf';sid=stemId(st.stem);rank=st.rank}
+  const o=findRec('origin_start'),parent=type==='leaf'?(findRec('main_stem',sid)||findRec('tiller',sid)):null;
+  const ov=o?[o.ruler_x,o.ruler_y,o.ruler_z]:null,v=w.v;
+  const head=ov?wrap(azim(v)-azim(ov)):null;
+  const inner=parent?ang([parent.ruler_x,parent.ruler_y,parent.ruler_z],v):null;
+  const flag=moving(w)?'moving':'';
+  const r={id:Date.now()+'_'+Math.random().toString(36).slice(2,6),session_date:stamp(new Date()).slice(0,10),time:stamp(new Date()),pot:cfg.pot,genotype:cfg.geno,
+    frame_type:type,stem_id:sid,leaf_rank:rank,note:$('note').value.trim(),...meas(type),
+    roll_deg:+w.roll.toFixed(3),pitch_deg:+w.pitch.toFixed(3),yaw_deg:+w.yaw.toFixed(3),
+    q0:+(q?q.q0:qe.q0).toFixed(5),q1:+(q?q.q1:qe.q1).toFixed(5),q2:+(q?q.q2:qe.q2).toFixed(5),q3:+(q?q.q3:qe.q3).toFixed(5),quat_source:q?'sensor':'from_euler',
+    ax_g:+w.ax.toFixed(4),ay_g:+w.ay.toFixed(4),az_g:+w.az.toFixed(4),
+    ruler_x:+v[0].toFixed(5),ruler_y:+v[1].toFixed(5),ruler_z:+v[2].toFixed(5),
+    incl_from_horizontal_deg:+w.incl.toFixed(2),inner_angle_to_stem_deg:inner==null?'':+inner.toFixed(2),heading_vs_origin_deg:head==null?'':+head.toFixed(2),
+    angle_sd_deg:+w.sd.toFixed(3),gyro_mean_dps:+w.gyro.toFixed(2),n_samples:w.n,flag};
+  hist.push({st:{...st},pot:cfg.pot,rec:r.id});
+  recs.push(r);$('note').value='';clearMeas();advanceAfterCapture();save();renderAll();
+  beep(flag?260:880);try{navigator.vibrate&&navigator.vibrate(flag?[80,60,80]:60)}catch(e){}
+  let msg=`Saved ${type.replace('_',' ')}${sid?' '+sid:''}${rank?' leaf '+rank:''}`;
+  if(inner!=null)msg+=`: inner angle ${inner.toFixed(1)}°`;
+  if(type==='origin_end'&&head!=null)msg+=`. Heading drift over this pot: ${head.toFixed(1)}°`;
+  flash(msg+(flag?'. Flagged as moving':''),flag?'bad':'ok');
+}
+function nextPot(){
+  const m=String(cfg.pot).match(/^(.*?)(\d+)$/);
+  cfg.pot=m?m[1]+String(+m[2]+1).padStart(m[2].length,'0'):cfg.pot+'b';
+  $('pot').value=cfg.pot;st=fresh();save();renderAll();flash('Started pot '+cfg.pot,'ok');
+}
+function beep(f){try{actx=actx||new (window.AudioContext||window.webkitAudioContext)();const o=actx.createOscillator(),g=actx.createGain();o.frequency.value=f;g.gain.value=.15;o.connect(g).connect(actx.destination);o.start();o.stop(actx.currentTime+.12)}catch(e){}}
+
+/* ---------- Render ---------- */
+function renderAll(){
+  const s=stepInfo();
+  $('stepTitle').textContent=`Pot ${cfg.pot}: ${s.title}`;$('instr').textContent=s.instr;
+  const nb=$('bNext');
+  if(st.phase==='done'){nb.textContent='Next pot';nb.disabled=false;nb.style.display=''}
+  else if(s.next){nb.textContent=s.next;nb.disabled=false;nb.style.display=''}
+  else nb.style.display='none';
+  $('bCap').disabled=st.phase==='done';
+  $('leafMeas').style.display=st.phase==='leaves'?'':'none';
+  $('stemMeas').style.display=st.phase==='stems'?'':'none';
+  const pr=potRecs();
+  $('potCount').textContent=pr.length;$('allCount').textContent=recs.length;
+  const stems=pr.filter(r=>r.frame_type==='main_stem'||r.frame_type==='tiller').map(r=>r.stem_id);
+  const leafN=id=>pr.filter(r=>r.frame_type==='leaf'&&r.stem_id===id).length;
+  const end=pr.find(r=>r.frame_type==='origin_end');
+  $('tree').textContent=(pr.find(r=>r.frame_type==='origin_start')?'Origin ✓. ':'')+(stems.length?stems.map(id=>`${id}: ${leafN(id)} leaves`).join(' · '):'No stems yet')+(end&&end.heading_vs_origin_deg!==''?` · Drift ${end.heading_vs_origin_deg}°`:'');
+  $('tb').innerHTML=pr.slice().reverse().map(r=>`<tr class="${r.flag?'mv':''}"><td>${esc(r.time.slice(11,19))}</td><td>${esc(r.frame_type.replace('_',' '))}${r.stem_id?' '+esc(r.stem_id):''}${r.leaf_rank?' L'+esc(r.leaf_rank):''}</td><td class="num">${esc(r.incl_from_horizontal_deg)}</td><td class="num">${esc(r.inner_angle_to_stem_deg)}</td><td class="num">${esc(r.heading_vs_origin_deg)}</td><td>${r.leaf_length_cm!==''&&r.leaf_length_cm!=null?esc(r.leaf_length_cm)+' × '+esc(r.leaf_width_cm||'?')+' cm ':''}${esc(r.note)}${r.flag?' (moving)':''}</td></tr>`).join('');
+}
+setInterval(()=>{$('rate').textContent=rateCount;rateCount=0},1000);
+const mm=(A,B)=>A.map(r=>B[0].map((_,j)=>r[0]*B[0][j]+r[1]*B[1][j]+r[2]*B[2][j]));
+const mv3=(M,v)=>M.map(r=>r[0]*v[0]+r[1]*v[1]+r[2]*v[2]);
+const Rz=a=>{const c=Math.cos(a*D),s=Math.sin(a*D);return [[c,-s,0],[s,c,0],[0,0,1]]};
+const Rx=a=>{const c=Math.cos(a*D),s=Math.sin(a*D);return [[1,0,0],[0,c,-s],[0,s,c]]};
+const eul=(r,p,y)=>mm(Rz(y),mm([[Math.cos(p*D),0,Math.sin(p*D)],[0,1,0],[-Math.sin(p*D),0,Math.cos(p*D)]],[[1,0,0],[0,Math.cos(r*D),-Math.sin(r*D)],[0,Math.sin(r*D),Math.cos(r*D)]]));
+const CSSW=mm(Rx(-32),[[1,0,0],[0,0,-1],[0,-1,0]]);   /* world (x, y forward, z up) to screen, viewed a little from above */
+const m3d=(T,t)=>`matrix3d(${T[0][0]},${T[1][0]},${T[2][0]},0,${T[0][1]},${T[1][1]},${T[2][1]},0,${T[0][2]},${T[1][2]},${T[2][2]},0,${t[0]},${t[1]},${t[2]},1)`;
+const PX=5,HX=20*PX,HY=1.6*PX,HZ=2;   /* 40 cm ruler, 3.2 cm wide, 6 px per cm */
+function box(hx,hy,hz,cols){
+  return [[`width:${2*hx}px;height:${2*hy}px;left:${-hx}px;top:${-hy}px;background:${cols[0]};transform:translateZ(${hz}px)`],
+   [`width:${2*hx}px;height:${2*hy}px;left:${-hx}px;top:${-hy}px;background:${cols[1]};transform:translateZ(${-hz}px)`],
+   [`width:${2*hx}px;height:${2*hz}px;left:${-hx}px;top:${-hz}px;background:${cols[2]};transform:translateY(${hy}px) rotateX(90deg)`],
+   [`width:${2*hx}px;height:${2*hz}px;left:${-hx}px;top:${-hz}px;background:${cols[2]};transform:translateY(${-hy}px) rotateX(90deg)`],
+   [`width:${2*hz}px;height:${2*hy}px;left:${-hz}px;top:${-hy}px;background:${cols[3]};transform:translateX(${-hx}px) rotateY(90deg)`],
+   [`width:${2*hz}px;height:${2*hy}px;left:${-hz}px;top:${-hy}px;background:${cols[4]};transform:translateX(${hx}px) rotateY(90deg)`]]
+   .map(([st])=>`<div class="f" style="${st}"></div>`).join('');
+}
+$('rO').innerHTML=box(HX,HY,HZ,['#f2c94c','#e0b53a','#b88a1e','#d4002b','#b88a1e'])
+  +`<div class="f" style="width:${3*PX}px;height:${2*HY}px;left:${-HX}px;top:${-HY}px;background:#d4002b;transform:translateZ(${HZ+.5}px)"></div>`
+  +`<div class="f" style="width:18px;height:16px;left:-9px;top:-8px;background:#1240e0;border-radius:3px;transform:translateZ(${HZ+.6}px)"></div>`;
+$('stemO').innerHTML=`<div class="f" style="width:150px;height:6px;left:0;top:-3px;background:#9a8a3a;border-radius:3px"></div><div class="f" style="width:150px;height:6px;left:0;top:-3px;background:#9a8a3a;border-radius:3px;transform:rotateX(90deg)"></div>`;
+$('gO').style.transform=m3d(CSSW,mv3(CSSW,[0,0,-45]));
+function drawRuler(w,inner,hv){
+  const o=findRec('origin_start'),a0=o?Math.atan2(o.ruler_x,o.ruler_y)/D:0;
+    $('s3l').textContent=o?'Grid is horizontal. Viewed from the origin mark.':'Grid is horizontal. Capture the origin to fix the heading.';
+  if(!w)return;
+  const T=mm(CSSW,mm(Rz(a0),eul(w.roll,w.pitch,w.yaw)));   /* Rz(a0) turns the origin direction to face into the screen */
+  $('rO').style.transform=m3d(T,[0,0,0]);
+  const sEl=$('stemO');
+  if(st.phase==='leaves'){
+    const par=findRec(st.stem===0?'main_stem':'tiller',stemId(st.stem));
+    if(par){
+      const v=mv3(Rz(a0),[par.ruler_x,par.ruler_y,par.ruler_z]),u0=Math.abs(v[2])<.9?[0,0,1]:[1,0,0];
+      const k=[v[1]*u0[2]-v[2]*u0[1],v[2]*u0[0]-v[0]*u0[2],v[0]*u0[1]-v[1]*u0[0]],kn=Math.hypot(...k),n=k.map(x=>x/kn);
+      const m=[v[1]*n[2]-v[2]*n[1],v[2]*n[0]-v[0]*n[2],v[0]*n[1]-v[1]*n[0]];
+      const Rs=[[v[0],n[0],m[0]],[v[1],n[1],m[1]],[v[2],n[2],m[2]]];
+      const base=mv3(T,[HX,0,0]);   /* ruler's base end (+X), where it meets the stem */
+      sEl.style.transform=m3d(mm(CSSW,Rs),base);
+      sEl.style.display='';return;
+    }
+  }
+  sEl.style.display='none';
+}
+setInterval(()=>{
+  const w=win(),sl=$('still');
+  if(!w){['live','live2','r','p','y'].forEach(k=>$(k).textContent='--');sl.textContent='No data';sl.className='';drawRuler(null,null,null);return}
+  $('r').textContent=w.roll.toFixed(1);$('p').textContent=w.pitch.toFixed(1);$('y').textContent=w.yaw.toFixed(1);
+  const o=findRec('origin_start');
+  if(st.phase==='leaves'){
+    const par=findRec(st.stem===0?'main_stem':'tiller',stemId(st.stem));
+    $('liveLbl').textContent='Inner angle to '+stemName(st.stem).toLowerCase();
+    $('live').textContent=par?ang([par.ruler_x,par.ruler_y,par.ruler_z],w.v).toFixed(1):'--';
+  }else{$('liveLbl').textContent='Ruler from horizontal';$('live').textContent=w.incl.toFixed(1)}
+  const hv=o?wrap(azim(w.v)-azim([o.ruler_x,o.ruler_y,o.ruler_z])):null;
+  $('live2').textContent=hv!=null?hv.toFixed(1)+'°':'--';
+  let inner=null;
+  if(st.phase==='leaves'){const par=findRec(st.stem===0?'main_stem':'tiller',stemId(st.stem));if(par)inner=ang([par.ruler_x,par.ruler_y,par.ruler_z],w.v)}
+  drawRuler(w,inner,hv);
+  const mv=moving(w);sl.textContent=mv?'Moving, hold still':'Steady';sl.className=mv?'':'on';
+},120);
+
+/* ---------- Demo ---------- */
+function demo(on){
+  if(on){demoT=setInterval(()=>{const f=+$('dR').value*D,t=+$('dP').value*D,n=()=>(Math.random()-.5)*.004;
+      push({ax:-Math.sin(t)+n(),ay:Math.cos(t)*Math.sin(f)+n(),az:Math.cos(t)*Math.cos(f)+n(),gx:(Math.random()-.5)*2,gy:(Math.random()-.5)*2,gz:0,roll:+$('dR').value,pitch:+$('dP').value,yaw:+$('dY').value})},50);
+    $('demoBox').style.display='block';$('bDemo').textContent='Stop demo';setStatus('Demo: simulated sensor',true)}
+  else{clearInterval(demoT);demoT=null;$('demoBox').style.display='none';$('bDemo').textContent='Demo';setStatus(dev&&dev.gatt.connected?'Connected: '+(dev.name||'sensor'):'Not connected',!!(dev&&dev.gatt.connected))}
+}
+
+/* ---------- Export ---------- */
+const COLS=['session_date','time','pot','genotype','frame_type','stem_id','leaf_rank','note','leaf_length_cm','leaf_width_cm','insertion_height_cm','leaf_senescence_1to5','tip_damage','stem_length_cm','incl_from_horizontal_deg','inner_angle_to_stem_deg','heading_vs_origin_deg','roll_deg','pitch_deg','yaw_deg','q0','q1','q2','q3','quat_source','ruler_x','ruler_y','ruler_z','ax_g','ay_g','az_g','angle_sd_deg','gyro_mean_dps','n_samples','flag'];
+function csv(rows){return [COLS.join(',')].concat(rows.map(r=>COLS.map(c=>{const v=r[c]==null?'':String(r[c]);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}).join(','))).join('\n')+'\n'}
+function dl(name,text){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:'text/csv'}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1500)}
+
+/* ---------- Wiring ---------- */
+$('bConnect').onclick=()=>connect(false);
+$('bAll').onclick=()=>connect(true);
+$('bDemo').onclick=()=>demo(!demoT);
+$('bCap').onclick=capture;
+$('bNext').onclick=()=>st.phase==='done'?nextPot():nextButton();
+$('bBack').onclick=back;
+$('bSkip').onclick=skip;
+$('bCsv').onclick=()=>{if(!recs.length){flash('Nothing to export yet','bad');return}dl('imu_frames_'+stamp(new Date()).slice(0,16).replace(/[-: ]/g,'')+'.csv',csv(recs))};
+$('bCopy').onclick=async()=>{try{await navigator.clipboard.writeText(csv(recs));flash('CSV copied','ok')}catch(e){flash('Copy failed, use Download','bad')}};
+let clearArm=false;
+$('bClear').onclick=()=>{if(!clearArm){clearArm=true;$('bClear').textContent='Tap again to delete everything';setTimeout(()=>{clearArm=false;$('bClear').textContent='Clear all data'},3000);return}recs=[];hist=[];st=fresh();clearArm=false;$('bClear').textContent='Clear all data';save();renderAll()};
+$('pot').value=cfg.pot;$('pot').onchange=()=>{cfg.pot=$('pot').value.trim()||'1';const pr=potRecs();if(!pr.length)st=fresh();save();renderAll()};
+$('geno').value=cfg.geno;$('geno').oninput=()=>{cfg.geno=$('geno').value;save()};
+$('win').value=cfg.win;$('win').onchange=()=>{cfg.win=Math.min(5,Math.max(.2,+$('win').value||1));$('win').value=cfg.win;save()};
+$('bRate').onclick=()=>cmd(0x03,+$('rateSel').value);
+$('b9').onclick=()=>cmd(0x24,0);
+$('b6').onclick=()=>cmd(0x24,1);
+document.addEventListener('keydown',e=>{
+  const k=e.key,tag=document.activeElement?.tagName||'',inField=/^(INPUT|SELECT|TEXTAREA)$/.test(tag);
+  const always=['PageDown','PageUp','AudioVolumeUp','VolumeUp'].includes(k);
+  const plain=(k===' '||k==='Enter')&&!inField&&tag!=='BUTTON';
+  if(always||plain){e.preventDefault();capture()}
+});
+$('sen').onclick=e=>{const b=e.target.closest('button[data-s]');if(!b)return;sen=String(sen)===b.dataset.s?'':+b.dataset.s;renderSen()};
+renderSen();
+renderAll();
+}
+</script>
+</body>
+</html>
